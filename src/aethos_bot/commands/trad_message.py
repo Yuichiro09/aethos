@@ -4,6 +4,7 @@ import discord
 from discord import app_commands
 
 from ..config import Settings
+from ..discord_utils import effective_ephemeral
 from ..llm.lmstudio import LMStudioError, LMStudioTimeout
 from ..llm.service import LLMService
 from ..llm.languages import COMMON_LANGUAGES
@@ -95,7 +96,10 @@ class _LanguageView(discord.ui.View):
         if interaction.user and interaction.user.id == self._requester_id:
             return True
 
-        await interaction.response.send_message("Cette action n'est pas pour toi.", ephemeral=True)
+        await interaction.response.send_message(
+            "Cette action n'est pas pour toi.",
+            ephemeral=interaction.guild is not None,
+        )
         return False
 
 
@@ -107,7 +111,8 @@ async def _translate_and_reply(
     text: str,
     target_lang: str,
 ) -> None:
-    await interaction.response.defer(thinking=True, ephemeral=True)
+    ephemeral = effective_ephemeral(settings, interaction)
+    await interaction.response.defer(thinking=True, ephemeral=ephemeral)
 
     try:
         translated = await llm.translate(
@@ -118,36 +123,39 @@ async def _translate_and_reply(
     except LMStudioTimeout:
         await interaction.followup.send(
             "LM Studio ne répond pas (timeout). Vérifie que le serveur est démarré et que `LLM_BASE_URL` est correct.",
-            ephemeral=True,
+            ephemeral=ephemeral,
         )
         return
     except LMStudioError as exc:
         await interaction.followup.send(
             f"Erreur LM Studio: {exc}",
-            ephemeral=True,
+            ephemeral=ephemeral,
         )
         return
 
     translated = translated.strip()
     if not translated:
-        await interaction.followup.send("Le modèle n'a rien renvoyé.", ephemeral=True)
+        await interaction.followup.send("Le modèle n'a rien renvoyé.", ephemeral=ephemeral)
         return
 
     header = f"Traduction → `{target_lang}`"
     chunks = _split_message(translated)
-    await interaction.followup.send(f"{header}\n\n{chunks[0]}", ephemeral=True)
+    await interaction.followup.send(f"{header}\n\n{chunks[0]}", ephemeral=ephemeral)
     for chunk in chunks[1:]:
-        await interaction.followup.send(chunk, ephemeral=True)
+        await interaction.followup.send(chunk, ephemeral=ephemeral)
 
 
 def register(tree: app_commands.CommandTree, settings: Settings, llm: LLMService) -> None:
     @tree.context_menu(name="Trad (message)")
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    @app_commands.allowed_installs(guilds=True, users=True)
     async def trad_message(interaction: discord.Interaction, message: discord.Message) -> None:
+        ephemeral = effective_ephemeral(settings, interaction)
         content = (message.content or "").strip()
         if not content:
             await interaction.response.send_message(
                 "Ce message n'a pas de texte à traduire (seulement embed/attachment).",
-                ephemeral=True,
+                ephemeral=ephemeral,
             )
             return
 
@@ -171,4 +179,4 @@ def register(tree: app_commands.CommandTree, settings: Settings, llm: LLMService
             default_to=settings.translate_default_to,
             on_lang=on_lang,
         )
-        await interaction.response.send_message("Choisis la langue cible :", view=view, ephemeral=True)
+        await interaction.response.send_message("Choisis la langue cible :", view=view, ephemeral=ephemeral)

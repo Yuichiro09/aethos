@@ -40,6 +40,7 @@ Create `.env` (see `.env.example`). Minimum required:
 Recommended (faster command registration during development):
 
 - `DISCORD_GUILD_ID`
+- `DISCORD_SYNC_MODE=guild`
 
 Common optional settings:
 
@@ -48,6 +49,7 @@ Common optional settings:
 - `TRANSLATE_DEFAULT_TO` (default `en`, used as default selection for message context menu)
 - `TRANSLATE_DEFAULT_SOURCE` (default `auto`)
 - `CHAT_ENABLED` (default `false`, enables mention/reply chat; requires Message Content Intent)
+- `CHAT_ALLOW_DMS` (default `false`, allows chat in DMs)
 - `CHAT_MAX_CONTEXT_CHARS` (default `8000`, limits how much chat history is sent to the LLM)
 - `CHAT_MAX_MESSAGE_CHARS` (default `2000`, refuses overly long messages)
 
@@ -81,11 +83,19 @@ docker compose up --build
 - Message context menu: `Trad (message)` (asks target language; source uses `TRANSLATE_DEFAULT_SOURCE`)
 - Mention/reply chat: mention the bot (`@Aethos ...`) or reply to the bot (requires enabling **Message Content Intent**)
 
+### DMs / Group DMs
+
+- For slash commands to show up in DMs, use `DISCORD_SYNC_MODE=global` (global propagation can take a while).
+- Group DM support may require enabling user-install + DM/private channel contexts in the Discord Developer Portal (Installation settings).
+
 ## Troubleshooting
 
 If `/trad` doesn't show up:
 
-- Make sure you set `DISCORD_GUILD_ID` (guild sync is immediate; global can take a long time).
+- Check `DISCORD_SYNC_MODE`:
+  - `guild`: immediate, server-only (recommended for dev)
+  - `global`: can take a while to propagate, but works in DMs
+- If using `guild`, make sure you set `DISCORD_GUILD_ID`.
 - Make sure the bot was invited with scopes: `bot` **and** `applications.commands`.
 - Restart the bot after changes.
 - Make sure you're testing inside the server (guild commands won't show in DMs).

@@ -101,8 +101,12 @@ class AethosClient(discord.Client):
             print(f"Could not fetch guild commands after prune: {exc}")
 
     async def _sync_commands(self) -> None:
+        mode = self.settings.discord_sync_mode
         guild_id = self.settings.discord_guild_id
-        if guild_id:
+
+        if mode == "guild":
+            if not guild_id:
+                raise RuntimeError("DISCORD_SYNC_MODE=guild requires DISCORD_GUILD_ID.")
             print(f"Using DISCORD_GUILD_ID={guild_id} for guild sync")
             guild = discord.Object(id=guild_id)
             self.tree.copy_global_to(guild=guild)
@@ -118,6 +122,7 @@ class AethosClient(discord.Client):
             f"{'enabled' if self.settings.chat_enabled else 'disabled'} "
             f"(CHAT_ENABLED={self.settings.chat_enabled} CHAT_DEBUG={self.settings.chat_debug})"
         )
+        print(f"Discord sync mode: {mode}")
         if self.settings.chat_enabled:
             print(
                 "Chat mode enabled (mention/reply). "

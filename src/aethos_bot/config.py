@@ -20,6 +20,13 @@ def _parse_bool(value: str) -> bool:
     raise ValueError(f"Invalid boolean value: {value!r}")
 
 
+def _parse_choice(value: str, *, allowed: set[str]) -> str:
+    normalized = value.strip().lower()
+    if normalized in allowed:
+        return normalized
+    raise ValueError(f"Invalid value: {value!r}. Allowed: {sorted(allowed)}")
+
+
 def _load_env() -> None:
     if load_dotenv is None:
         return
@@ -41,6 +48,7 @@ class Settings:
     discord_guild_id: int | None
     discord_prune_global_commands: bool
     discord_prune_guild_commands: bool
+    discord_sync_mode: str
 
     llm_base_url: str
     llm_model: str
@@ -94,6 +102,12 @@ class Settings:
         prune_guild_raw = os.getenv("DISCORD_PRUNE_GUILD_COMMANDS", "false")
         discord_prune_guild_commands = _parse_bool(prune_guild_raw)
 
+        discord_sync_mode = os.getenv("DISCORD_SYNC_MODE", "").strip()
+        if discord_sync_mode:
+            discord_sync_mode = _parse_choice(discord_sync_mode, allowed={"guild", "global"})
+        else:
+            discord_sync_mode = "guild" if discord_guild_id else "global"
+
         llm_base_url = os.getenv("LLM_BASE_URL", "http://127.0.0.1:11434/v1")
         llm_timeout_sec = float(os.getenv("LLM_TIMEOUT_SEC", "60"))
         llm_api_key = os.getenv("LLM_API_KEY") or None
@@ -124,6 +138,7 @@ class Settings:
             discord_guild_id=discord_guild_id,
             discord_prune_global_commands=discord_prune_global_commands,
             discord_prune_guild_commands=discord_prune_guild_commands,
+            discord_sync_mode=discord_sync_mode,
             llm_base_url=llm_base_url,
             llm_model=llm_model,
             llm_timeout_sec=llm_timeout_sec,
