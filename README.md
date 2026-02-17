@@ -47,6 +47,7 @@ Common optional settings:
 - `DISCORD_EPHEMERAL` (default `true`)
 - `TRANSLATE_DEFAULT_TO` (default `en`, used as default selection for message context menu)
 - `TRANSLATE_DEFAULT_SOURCE` (default `auto`)
+- `CHAT_ENABLED` (default `false`, enables mention/reply chat; requires Message Content Intent)
 
 Dev-only (run once if you see duplicate commands, then set back to `false`):
 
@@ -76,6 +77,7 @@ docker compose up --build
 - `/ping`
 - `/trad text:<...> to:<lang>` (source auto-detect)
 - Message context menu: `Trad (message)` (asks target language; source uses `TRANSLATE_DEFAULT_SOURCE`)
+- Mention/reply chat: mention the bot (`@Aethos ...`) or reply to the bot (requires enabling **Message Content Intent**)
 
 ## Troubleshooting
 

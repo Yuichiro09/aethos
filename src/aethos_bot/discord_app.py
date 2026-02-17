@@ -1,16 +1,23 @@
 from __future__ import annotations
 
+import re
+
 import discord
 from discord import app_commands
 
+from .chat.history import ChatHistoryStore, ChatKey
 from .config import Settings
 from .llm.lmstudio import LMStudioClient
+from .llm.lmstudio import LMStudioError, LMStudioTimeout
 from .llm.service import LLMService
 
 
 class AethosClient(discord.Client):
     def __init__(self, settings: Settings) -> None:
         intents = discord.Intents.default()
+        if settings.chat_enabled:
+            intents.message_content = True
+            intents.messages = True
         super().__init__(intents=intents)
 
         self.settings = settings
@@ -22,6 +29,9 @@ class AethosClient(discord.Client):
             api_key=settings.llm_api_key,
         )
         self.llm = LLMService(llm_client)
+        self.chat_history = ChatHistoryStore(max_turns=settings.chat_max_turns)
+
+        self._mention_regex = None
 
     async def setup_hook(self) -> None:
         from .commands.ping import register as register_ping
@@ -99,9 +109,125 @@ class AethosClient(discord.Client):
             print(f"Slash commands sync: {len(synced)} (global)")
 
         print(f"LLM base URL: {self.settings.llm_base_url} | model: {self.settings.llm_model}")
+        if self.settings.chat_enabled:
+            print(
+                "Chat mode enabled (mention/reply). "
+                "Requires 'Message Content Intent' enabled in the Discord Developer Portal."
+            )
 
     async def on_ready(self) -> None:
         print(f"Le bot est connecté en tant que {self.user}")
+        if self.user and self._mention_regex is None:
+            user_id = self.user.id
+            self._mention_regex = re.compile(rf"<@!?{user_id}>\s*")
+
+    def _strip_bot_mention(self, content: str) -> str:
+        if not content:
+            return ""
+        if self._mention_regex is None:
+            return content.strip()
+        return self._mention_regex.sub("", content, count=1).strip()
+
+    async def _is_reply_to_me(self, message: discord.Message) -> bool:
+        if not message.reference or not message.reference.message_id:
+            return False
+        if not self.user:
+            return False
+
+        referenced = message.reference.resolved
+        if isinstance(referenced, discord.Message):
+            return referenced.author.id == self.user.id
+
+        try:
+            fetched = await message.channel.fetch_message(message.reference.message_id)
+            return fetched.author.id == self.user.id
+        except Exception:
+            return False
+
+    async def on_message(self, message: discord.Message) -> None:
+        if not self.settings.chat_enabled:
+            return
+        if not self.user:
+            return
+        if message.author.bot:
+            return
+        if message.guild is None and not self.settings.chat_allow_dms:
+            return
+
+        is_reply = self.settings.chat_trigger_reply and await self._is_reply_to_me(message)
+        is_mention = self.settings.chat_trigger_mention and (self.user in (message.mentions or []))
+        if not is_reply and not is_mention:
+            return
+
+        user_text = message.content or ""
+        if is_mention:
+            user_text = self._strip_bot_mention(user_text)
+        user_text = user_text.strip()
+        if not user_text:
+            await message.reply(
+                "Je ne vois pas le contenu de ton message (ou tu n'as envoyé que la mention). "
+                "Active le **Message Content Intent** dans le Developer Portal et écris du texte après la mention.",
+                mention_author=False,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
+
+        channel_id = message.channel.id
+        key = ChatKey(channel_id=channel_id, user_id=message.author.id)
+        history = self.chat_history.get(key)
+
+        self.chat_history.append_user(key, user_text)
+
+        try:
+            response = await self.llm.chat(
+                system_prompt=self.settings.chat_system_prompt,
+                history=history,
+                user_text=user_text,
+                temperature=self.settings.chat_temperature,
+                max_tokens=self.settings.chat_max_tokens,
+            )
+        except LMStudioTimeout:
+            await message.reply(
+                "LM Studio ne répond pas (timeout). Vérifie que le serveur est démarré et que `LLM_BASE_URL` est correct.",
+                mention_author=False,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
+        except LMStudioError as exc:
+            await message.reply(
+                f"Erreur LLM: {exc}",
+                mention_author=False,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
+        except Exception as exc:
+            await message.reply(
+                f"Erreur LLM: {exc}",
+                mention_author=False,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
+
+        response = (response or "").strip()
+        if not response:
+            return
+
+        self.chat_history.append_assistant(key, response)
+
+        # Basic split to avoid 2000 char limit
+        chunks = [response[i : i + 1900] for i in range(0, len(response), 1900)]
+        for i, chunk in enumerate(chunks):
+            if i == 0:
+                await message.reply(
+                    chunk,
+                    mention_author=False,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+            else:
+                await message.channel.send(
+                    chunk,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
 
     async def close(self) -> None:
         await self.llm.close()

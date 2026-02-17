@@ -52,6 +52,15 @@ class Settings:
     translate_default_to: str
     translate_default_source: str
 
+    chat_enabled: bool
+    chat_system_prompt: str
+    chat_allow_dms: bool
+    chat_trigger_mention: bool
+    chat_trigger_reply: bool
+    chat_max_turns: int
+    chat_temperature: float
+    chat_max_tokens: int
+
     @classmethod
     def load(cls) -> "Settings":
         _load_env()
@@ -92,6 +101,18 @@ class Settings:
         translate_default_to = os.getenv("TRANSLATE_DEFAULT_TO", "en").strip() or "en"
         translate_default_source = os.getenv("TRANSLATE_DEFAULT_SOURCE", "auto").strip() or "auto"
 
+        chat_enabled = _parse_bool(os.getenv("CHAT_ENABLED", "false"))
+        chat_system_prompt = os.getenv(
+            "CHAT_SYSTEM_PROMPT",
+            "Tu es Aethos, un assistant utile dans un serveur Discord. Réponds en français, de façon concise et correcte.",
+        ).strip()
+        chat_allow_dms = _parse_bool(os.getenv("CHAT_ALLOW_DMS", "false"))
+        chat_trigger_mention = _parse_bool(os.getenv("CHAT_TRIGGER_MENTION", "true"))
+        chat_trigger_reply = _parse_bool(os.getenv("CHAT_TRIGGER_REPLY", "true"))
+        chat_max_turns = int(os.getenv("CHAT_MAX_TURNS", "8"))
+        chat_temperature = float(os.getenv("CHAT_TEMPERATURE", "0.4"))
+        chat_max_tokens = int(os.getenv("CHAT_MAX_TOKENS", "500"))
+
         return cls(
             discord_token=discord_token,
             discord_guild_id=discord_guild_id,
@@ -104,4 +125,12 @@ class Settings:
             discord_ephemeral=discord_ephemeral,
             translate_default_to=translate_default_to,
             translate_default_source=translate_default_source,
+            chat_enabled=chat_enabled,
+            chat_system_prompt=chat_system_prompt,
+            chat_allow_dms=chat_allow_dms,
+            chat_trigger_mention=chat_trigger_mention,
+            chat_trigger_reply=chat_trigger_reply,
+            chat_max_turns=chat_max_turns,
+            chat_temperature=chat_temperature,
+            chat_max_tokens=chat_max_tokens,
         )
