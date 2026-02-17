@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 import re
 
 import discord
@@ -29,7 +30,10 @@ class AethosClient(discord.Client):
             api_key=settings.llm_api_key,
         )
         self.llm = LLMService(llm_client)
-        self.chat_history = ChatHistoryStore(max_turns=settings.chat_max_turns)
+        self.chat_history = ChatHistoryStore(
+            max_turns=settings.chat_max_turns,
+            max_message_chars=settings.chat_max_message_chars,
+        )
 
         self._mention_regex = None
 
@@ -109,10 +113,28 @@ class AethosClient(discord.Client):
             print(f"Slash commands sync: {len(synced)} (global)")
 
         print(f"LLM base URL: {self.settings.llm_base_url} | model: {self.settings.llm_model}")
+        print(
+            "Chat mode: "
+            f"{'enabled' if self.settings.chat_enabled else 'disabled'} "
+            f"(CHAT_ENABLED={self.settings.chat_enabled} CHAT_DEBUG={self.settings.chat_debug})"
+        )
         if self.settings.chat_enabled:
             print(
                 "Chat mode enabled (mention/reply). "
                 "Requires 'Message Content Intent' enabled in the Discord Developer Portal."
+            )
+            print(
+                "Chat settings: "
+                f"allow_dms={self.settings.chat_allow_dms} "
+                f"mention={self.settings.chat_trigger_mention} "
+                f"reply={self.settings.chat_trigger_reply} "
+                f"max_turns={self.settings.chat_max_turns} "
+                f"debug={self.settings.chat_debug}"
+            )
+            print(
+                "Intents: "
+                f"message_content={self.intents.message_content} "
+                f"messages={self.intents.messages}"
             )
 
     async def on_ready(self) -> None:
@@ -120,6 +142,44 @@ class AethosClient(discord.Client):
         if self.user and self._mention_regex is None:
             user_id = self.user.id
             self._mention_regex = re.compile(rf"<@!?{user_id}>\s*")
+
+    def _chat_debug(self, message: discord.Message, event: str, **extra: object) -> None:
+        if not self.settings.chat_debug:
+            return
+        base = {
+            "event": event,
+            "msg_id": message.id,
+            "guild_id": getattr(message.guild, "id", None),
+            "channel_id": getattr(message.channel, "id", None),
+            "author_id": getattr(message.author, "id", None),
+            "is_bot": getattr(message.author, "bot", None),
+            "mentions_bot": self.user in (message.mentions or []) if self.user else None,
+            "has_reference": bool(message.reference and message.reference.message_id),
+            "content_len": len(message.content or ""),
+        }
+        base.update(extra)
+        print(f"[chat-debug] {base}")
+
+    def _history_with_budget(self, *, history: list[dict[str, str]], budget_chars: int) -> list[dict[str, str]]:
+        if budget_chars <= 0 or not history:
+            return []
+
+        kept_reversed: list[dict[str, str]] = []
+        remaining = budget_chars
+        for item in reversed(history):
+            content = str(item.get("content", ""))
+            if not content:
+                continue
+            size = len(content)
+            if size > remaining:
+                continue
+            kept_reversed.append(item)
+            remaining -= size
+            if remaining <= 0:
+                break
+
+        kept_reversed.reverse()
+        return kept_reversed
 
     def _strip_bot_mention(self, content: str) -> str:
         if not content:
@@ -146,24 +206,51 @@ class AethosClient(discord.Client):
 
     async def on_message(self, message: discord.Message) -> None:
         if not self.settings.chat_enabled:
+            self._chat_debug(message, "ignored_chat_disabled")
             return
         if not self.user:
+            self._chat_debug(message, "ignored_no_self_user")
             return
         if message.author.bot:
+            self._chat_debug(message, "ignored_author_bot")
             return
         if message.guild is None and not self.settings.chat_allow_dms:
+            self._chat_debug(message, "ignored_dm_not_allowed")
             return
 
         is_reply = self.settings.chat_trigger_reply and await self._is_reply_to_me(message)
         is_mention = self.settings.chat_trigger_mention and (self.user in (message.mentions or []))
         if not is_reply and not is_mention:
+            self._chat_debug(message, "ignored_no_trigger", is_reply=is_reply, is_mention=is_mention)
             return
+
+        self._chat_debug(message, "triggered", is_reply=is_reply, is_mention=is_mention)
 
         user_text = message.content or ""
         if is_mention:
             user_text = self._strip_bot_mention(user_text)
         user_text = user_text.strip()
+
+        if len(user_text) > self.settings.chat_max_message_chars:
+            self._chat_debug(message, "message_too_long", user_len=len(user_text))
+            await message.reply(
+                f"Ton message est trop long ({len(user_text)} caractères). "
+                f"Max: {self.settings.chat_max_message_chars}. Résume ou envoie en plusieurs messages.",
+                mention_author=False,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
+
         if not user_text:
+            self._chat_debug(message, "empty_content_after_strip", is_reply=is_reply, is_mention=is_mention)
+            if message.attachments:
+                await message.reply(
+                    "Je vois une pièce jointe (image/fichier), mais je ne peux pas encore l'analyser. "
+                    "Ajoute du texte avec ta question.",
+                    mention_author=False,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+                return
             await message.reply(
                 "Je ne vois pas le contenu de ton message (ou tu n'as envoyé que la mention). "
                 "Active le **Message Content Intent** dans le Developer Portal et écris du texte après la mention.",
@@ -174,19 +261,40 @@ class AethosClient(discord.Client):
 
         channel_id = message.channel.id
         key = ChatKey(channel_id=channel_id, user_id=message.author.id)
-        history = self.chat_history.get(key)
+        raw_history = self.chat_history.get(key)
 
         self.chat_history.append_user(key, user_text)
 
+        @asynccontextmanager
+        async def _typing_indicator():
+            typing = getattr(message.channel, "typing", None)
+            if callable(typing):
+                async with typing():
+                    yield
+            else:
+                yield
+
+        history_budget = self.settings.chat_max_context_chars - len(self.settings.chat_system_prompt) - len(user_text)
+        history = self._history_with_budget(history=raw_history, budget_chars=history_budget)
+        self._chat_debug(
+            message,
+            "history_budget",
+            raw_history_len=len(raw_history),
+            kept_history_len=len(history),
+            budget_chars=history_budget,
+        )
+
         try:
-            response = await self.llm.chat(
-                system_prompt=self.settings.chat_system_prompt,
-                history=history,
-                user_text=user_text,
-                temperature=self.settings.chat_temperature,
-                max_tokens=self.settings.chat_max_tokens,
-            )
+            async with _typing_indicator():
+                response = await self.llm.chat(
+                    system_prompt=self.settings.chat_system_prompt,
+                    history=history,
+                    user_text=user_text,
+                    temperature=self.settings.chat_temperature,
+                    max_tokens=self.settings.chat_max_tokens,
+                )
         except LMStudioTimeout:
+            self._chat_debug(message, "llm_timeout")
             await message.reply(
                 "LM Studio ne répond pas (timeout). Vérifie que le serveur est démarré et que `LLM_BASE_URL` est correct.",
                 mention_author=False,
@@ -194,15 +302,17 @@ class AethosClient(discord.Client):
             )
             return
         except LMStudioError as exc:
+            self._chat_debug(message, "llm_error", error=str(exc))
             await message.reply(
-                f"Erreur LLM: {exc}",
+                "La réponse n'a pas pu être générée. (Erreur LLM)",
                 mention_author=False,
                 allowed_mentions=discord.AllowedMentions.none(),
             )
             return
         except Exception as exc:
+            self._chat_debug(message, "unexpected_error", error=str(exc))
             await message.reply(
-                f"Erreur LLM: {exc}",
+                "La réponse n'a pas pu être générée.",
                 mention_author=False,
                 allowed_mentions=discord.AllowedMentions.none(),
             )
@@ -210,9 +320,11 @@ class AethosClient(discord.Client):
 
         response = (response or "").strip()
         if not response:
+            self._chat_debug(message, "empty_llm_response")
             return
 
         self.chat_history.append_assistant(key, response)
+        self._chat_debug(message, "replying", response_len=len(response))
 
         # Basic split to avoid 2000 char limit
         chunks = [response[i : i + 1900] for i in range(0, len(response), 1900)]

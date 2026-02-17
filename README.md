@@ -48,6 +48,8 @@ Common optional settings:
 - `TRANSLATE_DEFAULT_TO` (default `en`, used as default selection for message context menu)
 - `TRANSLATE_DEFAULT_SOURCE` (default `auto`)
 - `CHAT_ENABLED` (default `false`, enables mention/reply chat; requires Message Content Intent)
+- `CHAT_MAX_CONTEXT_CHARS` (default `8000`, limits how much chat history is sent to the LLM)
+- `CHAT_MAX_MESSAGE_CHARS` (default `2000`, refuses overly long messages)
 
 Dev-only (run once if you see duplicate commands, then set back to `false`):
 

@@ -60,6 +60,9 @@ class Settings:
     chat_max_turns: int
     chat_temperature: float
     chat_max_tokens: int
+    chat_max_context_chars: int
+    chat_max_message_chars: int
+    chat_debug: bool
 
     @classmethod
     def load(cls) -> "Settings":
@@ -112,6 +115,9 @@ class Settings:
         chat_max_turns = int(os.getenv("CHAT_MAX_TURNS", "8"))
         chat_temperature = float(os.getenv("CHAT_TEMPERATURE", "0.4"))
         chat_max_tokens = int(os.getenv("CHAT_MAX_TOKENS", "500"))
+        chat_max_context_chars = int(os.getenv("CHAT_MAX_CONTEXT_CHARS", "8000"))
+        chat_max_message_chars = int(os.getenv("CHAT_MAX_MESSAGE_CHARS", "2000"))
+        chat_debug = _parse_bool(os.getenv("CHAT_DEBUG", "false"))
 
         return cls(
             discord_token=discord_token,
@@ -133,4 +139,7 @@ class Settings:
             chat_max_turns=chat_max_turns,
             chat_temperature=chat_temperature,
             chat_max_tokens=chat_max_tokens,
+            chat_max_context_chars=chat_max_context_chars,
+            chat_max_message_chars=chat_max_message_chars,
+            chat_debug=chat_debug,
         )
